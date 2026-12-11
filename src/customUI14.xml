@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
+  <ribbon>
+    <tabs>
+      <!-- Grupa na postojecoj kartici View (Prikaz), na pocetku kartice -->
+      <tab idMso="TabView">
+        <group id="grpPismo" label="Pismo" insertBeforeMso="GroupDocumentViews">
+          <button id="btnLatCir"
+                  label="Latinica → Ćirilica"
+                  size="large"
+                  imageMso="ChangeCase"
+                  onAction="Rb_LatCir"
+                  screentip="Latinica → Ćirilica"
+                  supertip="Pretvara označeni tekst (ili cijeli dokument ako ništa nije označeno) iz latinice u ćirilicu. Srpski jezik, ijekavica. Prečica: Ctrl+Alt+Shift+C. Poništavanje: Ctrl+Z."/>
+          <button id="btnCirLat"
+                  label="Ćirilica → Latinica"
+                  size="large"
+                  imageMso="ChangeCase"
+                  onAction="Rb_CirLat"
+                  screentip="Ćirilica → Latinica"
+                  supertip="Pretvara označeni tekst (ili cijeli dokument ako ništa nije označeno) iz ćirilice u latinicu. Prečica: Ctrl+Alt+Shift+L. Poništavanje: Ctrl+Z."/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>
