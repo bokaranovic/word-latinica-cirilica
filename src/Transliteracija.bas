@@ -8,7 +8,9 @@ Attribute VB_Name = "Transliteracija"
 '     podnozja, fusnote, komentare i tekstualne okvire)
 '   - lj, nj, dz(z sa kvakom) -> jedno slovo (lj, nj, dz u cirilici),
 '     osim u izuzecima (injekcija, konjunkcija, nadzivjeti, podzupan...)
-'   - "dj" ostaje D+J (ijekavica: djeca, djevojka, odjeca, podjela)
+'   - "dj" umjesto slova d-crtica postaje jedno slovo (Djordje, takodje,
+'     gradjevina), a u ijekavskim rijecima i iza prefiksa ostaje D+J
+'     (djeca, djevojka, gdje, odjeca, podjela, odjava)
 '   - NE dira: strane rijeci (sa q, w, x, y), web i e-mail adrese,
 '     putanje do fajlova, hiperlinkove i rimske brojeve (VI, XIV, III)
 '   - pretvorenom tekstu postavlja jezik "srpski (cirilica, BiH)"
@@ -37,6 +39,24 @@ Private Const IZUZECI As String = _
     "injek|injun|konjug|konjunk|konjekt|vanjezi|vanjevrop|tanjug|benjamin|" & _
     "nadzanj|nadziv|nadznj|podzup|podzanr|podznj|predzel"
 
+' --------------------------------------------------------------------------
+' Slovo D-crtica napisano kao "dj" (Djordje, takodje, izmedju).
+' Pravilo:  dj + bilo sta osim "e"  -> jedno slovo (vodja, medju, dodji)
+'           dje                     -> D+J (djeca, vidjeti, nedjelja)
+' DJ_DVA:   rijeci u kojima je ipak D+J      (jace od svega ostalog)
+' DJ_JEDNO: rijeci sa "dje" gdje je jedno slovo (rodjen, takodje, tudjeg)
+' Pisi bez kvacica (c, s, z). ^ = pocetak rijeci, $ = kraj rijeci.
+' --------------------------------------------------------------------------
+Private Const DJ_DVA As String = _
+    "^dj$|^dje$|gdje|ovdje|ondje|vidje$|sjedje$|zudje$|zudji|adjunk|" & _
+    "^odja|^odju|odjav|podjar|podjah|podjas|nadjac|nadjah|nadjun|" & _
+    "predjun|predjubi|koadj|^odjen|preodjen|zaodjen|razodjen|" & _
+    "^zadjen|^udjen|^djenu|nadjenut|nadjenul|nadjenuo|nadjenuv|" & _
+    "nadjenem|nadjenes"
+Private Const DJ_JEDNO As String = _
+    "djen|djer|dje$|djem$|djes$|djemo$|djete$|djeg$|djega$|djemu$|" & _
+    "andjel|andjeo|rdjev|radjev|djevrek|medjed"
+
 ' Znakovi koji razdvajaju "komade" teksta (razmak, tab, novi red, celija...)
 Private mSep As String
 Private mLetters As String          ' sva latinicna slova
@@ -47,6 +67,8 @@ Private mToCyr As Boolean           ' smjer: True = u cirilicu, False = u latini
 Private mMap(0 To 383) As Long      ' latinicni kod -> cirilicni kod
 Private mIsLat(0 To 383) As Boolean ' da li je kod latinicno slovo
 Private mExc() As String            ' izuzeci (sa pravim z-kvakom)
+Private mDjDva() As String          ' DJ_DVA, razdvojeno
+Private mDjJedno() As String        ' DJ_JEDNO, razdvojeno
 Private mInit As Boolean
 Private mSafe As Boolean            ' opseg ima komentare, obiljezivace i sl.
 Private mWhere As String            ' gdje se trenutno radi (za poruku o gresci)
@@ -600,6 +622,12 @@ Private Function ToCyr(ByVal s As String) As String
                 outS = outS & IIf(isUp, ChrW(&H40F), ChrW(&H45F))
                 i = i + 2
                 GoTo NextChar
+            ElseIf two = "dj" Then
+                If DjJednoSlovo(lowS, i) Then
+                    outS = outS & IIf(isUp, ChrW(&H402), ChrW(&H452))
+                    i = i + 2
+                    GoTo NextChar
+                End If
             End If
         End If
 
@@ -617,6 +645,34 @@ NextChar:
     Loop
 
     ToCyr = outS
+End Function
+
+' Da li je "dj" na mjestu i (u rijeci malim slovima) zapravo slovo D-crtica
+Private Function DjJednoSlovo(ByVal lowS As String, ByVal i As Long) As Boolean
+    Dim w As String
+    ' bez kvacica, da isto radi i za tekst pisan "osisanom" latinicom
+    w = Replace(Replace(lowS, ChrW(&H10D), "c"), ChrW(&H107), "c")
+    w = Replace(Replace(w, ChrW(&H161), "s"), ChrW(&H17E), "z")
+    w = "^" & w & "$"
+    i = i + 1                               ' pomak zbog "^"
+    If PokrivaDj(w, i, mDjDva) Then Exit Function
+    If Mid$(w, i + 2, 1) <> "e" Then
+        DjJednoSlovo = True
+    Else
+        DjJednoSlovo = PokrivaDj(w, i, mDjJedno)
+    End If
+End Function
+
+' Da li neki obrazac iz liste obuhvata bas ovo "dj" (pozicija p)
+Private Function PokrivaDj(ByVal w As String, ByVal p As Long, ByRef lista() As String) As Boolean
+    Dim k As Long, q As Long
+    For k = LBound(lista) To UBound(lista)
+        q = InStr(1, w, lista(k), vbBinaryCompare)
+        Do While q > 0 And q <= p
+            If q + Len(lista(k)) >= p + 2 Then PokrivaDj = True: Exit Function
+            q = InStr(q + 1, w, lista(k), vbBinaryCompare)
+        Loop
+    Next k
 End Function
 
 ' Cirilica -> latinica za jednu rijec.
@@ -709,6 +765,9 @@ Private Sub InitTables()
     mRev(&H40F) = "D" & ChrW(&H17E): mRev(&H45F) = "d" & ChrW(&H17E)
     mCyrLetters = mCyrLetters & ChrW(&H409) & ChrW(&H459) & ChrW(&H40A) & _
                   ChrW(&H45A) & ChrW(&H40F) & ChrW(&H45F)
+
+    mDjDva = Split(DJ_DVA, "|")
+    mDjJedno = Split(DJ_JEDNO, "|")
 
     ' Izuzeci: "dz" u listi znaci d + z sa kvakom
     parts = Split(IZUZECI, "|")

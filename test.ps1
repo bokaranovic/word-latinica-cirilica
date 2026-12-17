@@ -17,7 +17,8 @@ try {
 
     $words = @('Ljubljana', (U 'NJEGO\u0160'), (U 'd\u017eep'), (U 'D\u017eemal'), 'injekcija', 'konjunkcija',
                (U 'nad\u017eivjeti'), (U 'NAD\u017dIVJETI'), (U 'pod\u017eupan'), 'djevojka', (U '\u0111ak'),
-               (U '\u0107evapi'), (U '\u010dovjek'), 'konj', 'Tanjug', (U 'odje\u0107a'), (U 'LJE\u0160NJAK'))
+               (U '\u0107evapi'), (U '\u010dovjek'), 'konj', 'Tanjug', (U 'odje\u0107a'), (U 'LJE\u0160NJAK'),
+               'Djordje','DJORDJE','takodje','izmedju','gradjevina','rodjen','rodjenu','tudjeg','andjeo','djeca','Djevojka','gdje','nedjelja','vidjeti','odjel','odjava','podjela',(U 'nadja\u010dati'),'DJ')
     foreach ($w in $words) { $arg = [string]$w; $lines.Add("$w -> " + $word.Run('TestRijec', [ref]$arg)) }
 
     $doc = $word.Documents.Add()

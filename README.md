@@ -50,7 +50,8 @@ To je sve. Dodatak se učitava automatski pri svakom pokretanju Worda.
 | Primjer | Rezultat | Napomena |
 |---|---|---|
 | Ljubljana, NJEGOŠ, džep | Љубљана, ЊЕГОШ, џеп | lj, nj, dž → љ, њ, џ |
-| djeca, djevojka, odjeća | дјеца, дјевојка, одјећа | **ijekavica**: „dj" ostaje Д+Ј (ne pretvara se u ђ) |
+| Djordje, takodje, izmedju, rodjen | Ђорђе, такође, између, рођен | „dj" napisano umjesto „đ" postaje ђ |
+| djeca, gdje, odjeća, podjela, odjava | дјеца, гдје, одјећа, подјела, одјава | **ijekavica** i prefiksi: „dj" ostaje Д+Ј |
 | injekcija, konjunkcija, nadživjeti, podžupan | инјекција, конјункција, надживјети, поджупан | izuzeci gdje lj/nj/dž nisu jedno slovo |
 | Windows, Excel, YouTube | Windows, Excel, YouTube | strane riječi (sa q, w, x, y) ostaju |
 | www.vlada.ba, info@opstina.ba | ostaje latinicom | web i e-mail adrese, putanje do fajlova, linkovi |
@@ -91,12 +92,20 @@ Otvorite [issue](../../issues) sa primjerom riječi – dodaćemo je u listu izu
 Isto kao prva instalacija: preuzmite novi ZIP, zatvorite Word i pokrenite
 `Instaliraj.bat`. Stara verzija se zamjenjuje.
 
+**Kako dodatak zna kada je „dj" ђ, a kada дј?**
+Po pravilima i spisku riječi, pa rijetka riječ ili prezime može ispasti pogrešno
+(npr. „Djelić" ostaje Дјелић). Ako napišete pravo „đ", uvijek dobijate ђ.
+
 **Komentar je ostao u starom pismu.**
 Tekst komentara koji u sebi ima link ili polje može ostati nepretvoren.
 
 ---
 
 ## 📋 Verzije
+
+**v1.2**
+- „dj" napisano umjesto „đ" sada postaje ђ (Djordje → Ђорђе, takodje → такође),
+  a ijekavske riječi ostaju ispravne (djeca → дјеца, gdje → гдје).
 
 **v1.1**
 - Mnogo brže pretvaranje dugačkih dokumenata.
@@ -126,7 +135,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Install   # napravi i instal
 powershell -ExecutionPolicy Bypass -File test.ps1             # test -> test_rezultat.txt
 ```
 
-Izuzeci (riječi gdje lj/nj/dž nisu jedno slovo) su u konstanti `IZUZECI`
+Pravila za „dj" (ђ ili дј) su u konstantama `DJ_DVA` i `DJ_JEDNO`, a izuzeci
+(riječi gdje lj/nj/dž nisu jedno slovo) u konstanti `IZUZECI`
 na vrhu fajla `src/Transliteracija.bas`.
 
 ## Licenca
