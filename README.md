@@ -37,6 +37,9 @@ To je sve. Dodatak se učitava automatski pri svakom pokretanju Worda.
   (uključujući zaglavlja, podnožja, fusnote i tekstualne okvire).
 - Sve se poništava jednim **Ctrl+Z**.
 - Formatiranje (podebljano, kurziv, veličina, boja, tabele) ostaje isto.
+- Komentari i obilježivači (bookmarks) ostaju na svom mjestu.
+- Brzo je: 100 strana običnog teksta za nekoliko sekundi. Dokumenti sa mnogo
+  linkova, slika ili komentara, ili sa uključenim *Track Changes*, traju duže.
 
 ---
 
@@ -83,6 +86,23 @@ pouzdanim, pa ne traži dozvolu za makroe.
 
 **Neka riječ se pogrešno pretvara (npr. treba „нј" a ne „њ").**
 Otvorite [issue](../../issues) sa primjerom riječi – dodaćemo je u listu izuzetaka.
+
+**Kako da pređem na novu verziju?**
+Isto kao prva instalacija: preuzmite novi ZIP, zatvorite Word i pokrenite
+`Instaliraj.bat`. Stara verzija se zamjenjuje.
+
+**Komentar je ostao u starom pismu.**
+Tekst komentara koji u sebi ima link ili polje može ostati nepretvoren.
+
+---
+
+## 📋 Verzije
+
+**v1.1**
+- Mnogo brže pretvaranje dugačkih dokumenata.
+- Ispravljeno: v1.0 je brisala komentare i obilježivače postavljene tačno na jednu riječ.
+
+**v1.0** – prva verzija.
 
 ---
 

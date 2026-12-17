@@ -61,14 +61,23 @@ try {
     $no = 0; $doc.Close([ref]$no)
 }
 finally {
-    # --- PRVO vrati sigurnosnu postavku kako je bila (uvijek, i kad nesto pukne) ---
-    if ($null -eq $old) { Remove-ItemProperty -Path $secKey -Name AccessVBOM -ErrorAction SilentlyContinue }
-    else { Set-ItemProperty -Path $secKey -Name AccessVBOM -Value $old -Type DWord }
+    # --- vrati sigurnosnu postavku kako je bila (uvijek, i kad nesto pukne) ---
+    # Dva puta: odmah, i ponovo kad se Word ugasi, jer je Word pri gasenju
+    # moze sam ponovo upisati.
+    function Restore-Vbom {
+        if ($null -eq $old) { Remove-ItemProperty -Path $secKey -Name AccessVBOM -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty -Path $secKey -Name AccessVBOM -Value $old -Type DWord }
+    }
+    Restore-Vbom
     if ($word) {
         try { $no = 0; $word.Quit([ref]$no) } catch { try { $word.Quit() } catch {} }
         [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)
     }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    Wait-Process -Name WINWORD -Timeout 20 -ErrorAction SilentlyContinue
+    Restore-Vbom
+    $now = (Get-ItemProperty -Path $secKey -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM
+    if ($now -ne $old) { Write-Host 'PAZNJA: opcija "Trust access to the VBA project object model" nije vracena!' -ForegroundColor Red }
 }
 
 # --- 3. ubaci karticu na traci (customUI) u .dotm (to je ZIP fajl) ---

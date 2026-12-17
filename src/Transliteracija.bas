@@ -45,8 +45,12 @@ Private mRev(0 To &H45F) As String  ' cirilicni kod -> latinica
 Private mToCyr As Boolean           ' smjer: True = u cirilicu, False = u latinicu
 
 Private mMap(0 To 383) As Long      ' latinicni kod -> cirilicni kod
+Private mIsLat(0 To 383) As Boolean ' da li je kod latinicno slovo
 Private mExc() As String            ' izuzeci (sa pravim z-kvakom)
 Private mInit As Boolean
+Private mSafe As Boolean            ' opseg ima komentare, obiljezivace i sl.
+Private mWhere As String            ' gdje se trenutno radi (za poruku o gresci)
+Private mLastError As String        ' greska zadnje pretvorbe (prazno = u redu)
 Private mCount As Long              ' broj pretvorenih rijeci
 
 '==========================================================================
@@ -90,6 +94,11 @@ Public Function TestRijec(ByVal s As String) As String
     TestRijec = ToCyr(s)
 End Function
 
+' --- Za testiranje: greska zadnje pretvorbe ---
+Public Function ZadnjaGreska() As String
+    ZadnjaGreska = mLastError
+End Function
+
 Public Function TestRijecLat(ByVal s As String) As String
     InitTables
     TestRijecLat = ToLat(s)
@@ -105,11 +114,13 @@ End Function
 
 Private Sub RunConversion(ByVal wholeDoc As Boolean, ByVal toCyrillic As Boolean)
     Dim story As Range, part As Range
-    Dim undoOpen As Boolean
+    Dim errText As String
+    Dim undoOpen As Boolean, oldHidden As Boolean, hiddenSet As Boolean
 
     On Error GoTo Fail
     InitTables
     mCount = 0
+    mLastError = ""
     mToCyr = toCyrillic
 
     Application.ScreenUpdating = False
@@ -119,6 +130,10 @@ Private Sub RunConversion(ByVal wholeDoc As Boolean, ByVal toCyrillic As Boolean
         Application.UndoRecord.StartCustomRecord "Cirilica u latinicu"
     End If
     undoOpen = True
+    ' vidi i skrivene obiljezivace (sadrzaj, unakrsne reference)
+    oldHidden = ActiveDocument.Bookmarks.ShowHidden
+    ActiveDocument.Bookmarks.ShowHidden = True
+    hiddenSet = True
 
     If wholeDoc Then
         ' Sve "price" dokumenta: glavni tekst, zaglavlja, podnozja,
@@ -126,30 +141,331 @@ Private Sub RunConversion(ByVal wholeDoc As Boolean, ByVal toCyrillic As Boolean
         For Each story In ActiveDocument.StoryRanges
             Set part = story
             Do While Not part Is Nothing
-                ProcessRange part
+                ProcessStory part
                 Set part = part.NextStoryRange
             Loop
         Next story
     Else
-        ProcessRange Selection.Range
+        ProcessStory Selection.Range
     End If
 
     ResetFind ActiveDocument.Content
 
 Done:
+    If hiddenSet Then ActiveDocument.Bookmarks.ShowHidden = oldHidden
     If undoOpen Then Application.UndoRecord.EndCustomRecord
     Application.ScreenUpdating = True
     Application.StatusBar = "Pretvaranje pisma: pretvoreno rijeci: " & mCount
+    If Len(errText) > 0 Then
+        mLastError = errText
+        ' kad je Word skriven (automatizacija) dijalog bi ga zaglavio
+        If Application.Visible Then
+            MsgBox "Doslo je do greske:" & vbCr & errText & vbCr & vbCr & _
+                   "Sve sto je promijenjeno mozete vratiti sa Ctrl+Z.", vbExclamation, "Pretvaranje pisma"
+        End If
+    End If
     Exit Sub
 
 Fail:
-    MsgBox "Doslo je do greske:" & vbCr & Err.Description, vbExclamation, "Pretvaranje pisma"
+    errText = Err.Description & " [" & mWhere & "]"
     Resume Done
 End Sub
 
-' Prolazi kroz sve latinicne rijeci u opsegu i pretvara ih
+' --------------------------------------------------------------------------
+' BRZI NACIN: pasus se procita jednom, pretvori u memoriji i upise sa sto
+' manje izmjena (obicno jednom). Word je spor kad dobije hiljade sitnih
+' izmjena, a makroi rade samo u jednoj niti, pa je ovo glavno ubrzanje.
+' Pasusi sa poljima, linkovima, slikama, komentarima, obiljezivacima i sl.
+' idu starim nacinom (ProcessRange, rijec po rijec) da se nista ne osteti.
+' --------------------------------------------------------------------------
+Private Sub ProcessStory(ByVal target As Range)
+    Dim para As Paragraph, pr As Range, n As Long, lastStart As Long
+    Dim slow As Boolean, special As Boolean
+
+    If target Is Nothing Then Exit Sub
+    If target.Start >= target.End Then Exit Sub
+
+    ' uz ukljuceno pracenje izmjena ostaje rijec po rijec (citljivije izmjene)
+    slow = ActiveDocument.TrackRevisions
+    ' ako u cijelom opsegu nema nista posebno, ne provjeravaj svaki pasus
+    special = HasSpecial(target)
+    mSafe = special
+
+    Set para = target.Paragraphs(1)
+    Do While Not para Is Nothing
+        Set pr = para.Range
+        mWhere = "dio " & target.StoryType & ", pasus " & (n + 1) & ", upis"
+        If pr.Start >= target.End Then Exit Do
+        If target.StoryType = wdCommentsStory Then
+            ' u tekstu komentara se Word zna zaglaviti na pretrazi (Find), pa se
+            ' ide samo brzim nacinom; komentar sa poljem/linkom ostaje kakav jeste
+            FastParagraph pr, target
+        ElseIf slow Then
+            ProcessRange Clip(pr, target)
+        ElseIf special And HasSpecial(pr) Then
+            ProcessRange Clip(pr, target)
+        ElseIf Not FastParagraph(pr, target) Then
+            ProcessRange Clip(pr, target)
+        End If
+        n = n + 1
+        If (n Mod 100) = 0 Then
+            Application.StatusBar = "Pretvaranje pisma: " & mCount & " rijeci..."
+        End If
+        mWhere = "dio " & target.StoryType & ", poslije pasusa " & n
+        lastStart = pr.Start
+        Set para = para.Next
+        If Not para Is Nothing Then
+            If para.Range.Start <= lastStart Then
+                Err.Raise vbObjectError + 515, , "Obrada ne napreduje (pasusi), " & para.Range.Start & " <= " & lastStart
+            End If
+        End If
+    Loop
+End Sub
+
+' Presjek pasusa i zadanog opsega
+Private Function Clip(ByVal pr As Range, ByVal target As Range) As Range
+    Dim r As Range, s As Long, e As Long
+    s = pr.Start: e = pr.End
+    If target.Start > s Then s = target.Start
+    If target.End < e Then e = target.End
+    Set r = pr.Duplicate
+    r.SetRange s, e
+    Set Clip = r
+End Function
+
+' Ima li u opsegu icega sto bi se prepisivanjem teksta moglo ostetiti.
+' Ako Word za neki dio teksta ne podrzava provjeru, racunamo da ima.
+Private Function HasSpecial(ByVal r As Range) As Boolean
+    On Error GoTo Nesigurno
+    HasSpecial = True
+    If r.Fields.Count > 0 Then Exit Function
+    If r.Hyperlinks.Count > 0 Then Exit Function
+    If r.Bookmarks.Count > 0 Then Exit Function
+    If r.InlineShapes.Count > 0 Then Exit Function
+    If r.ContentControls.Count > 0 Then Exit Function
+    If r.Revisions.Count > 0 Then Exit Function
+    If r.OMaths.Count > 0 Then Exit Function
+    If r.ShapeRange.Count > 0 Then Exit Function
+    If r.StoryType <> wdCommentsStory Then
+        If r.Comments.Count > 0 Then Exit Function
+    End If
+    HasSpecial = False
+    Exit Function
+Nesigurno:
+    HasSpecial = True
+End Function
+
+' Pretvara jedan pasus. Vraca False ako pasus treba obraditi starim nacinom.
+Private Function FastParagraph(ByVal pr As Range, ByVal target As Range) As Boolean
+    Dim body As String, p0 As Long, n As Long, i As Long, j As Long, k As Long
+    Dim selA As Long, selB As Long, a As Long, b As Long, cnt As Long
+    Dim ws() As Long, we() As Long, nw() As String
+    Dim w As String, t As String, lowPara As Boolean, first As Long
+
+    body = pr.Text
+    ' skini oznaku kraja pasusa / celije (CR, odnosno CR + BEL)
+    Do While Len(body) > 0
+        If InStr(vbCr & Chr$(7), Right$(body, 1)) = 0 Then Exit Do
+        body = Left$(body, Len(body) - 1)
+    Loop
+    n = Len(body)
+    If n = 0 Then FastParagraph = True: Exit Function
+
+    ' znak u tekstu mora tacno odgovarati poziciji u dokumentu
+    ' (zadnji pasus ili celija: oznaka kraja zauzima jedno mjesto)
+    p0 = pr.Start
+    ' komentar na pocetku ima skriven znak koji se ne vidi u tekstu
+    If pr.StoryType = wdCommentsStory And pr.End - p0 = n + 2 Then p0 = p0 + 1
+    If pr.End - p0 <> n + 1 Then Exit Function
+
+    FastParagraph = True
+    selA = target.Start - p0 + 1              ' prvi oznaceni znak
+    selB = target.End - p0                    ' zadnji oznaceni znak
+    lowPara = (body <> UCase$(body))
+
+    ' 1) nadji rijeci i pripremi njihov novi oblik
+    ReDim ws(1 To n): ReDim we(1 To n): ReDim nw(1 To n)
+    i = 1
+    Do While i <= n
+        If IsOurLetter(AscW(Mid$(body, i, 1)) And &HFFFF&) Then
+            j = i
+            Do While j < n
+                If Not IsOurLetter(AscW(Mid$(body, j + 1, 1)) And &HFFFF&) Then Exit Do
+                j = j + 1
+            Loop
+            a = i: If selA > a Then a = selA
+            b = j: If selB < b Then b = selB
+            If a <= b Then
+                w = Mid$(body, a, b - a + 1)
+                If mToCyr Then
+                    If KeepLatin(body, i, j, lowPara) Then t = w Else t = ToCyr(w)
+                Else
+                    t = ToLat(w)
+                End If
+                If t <> w Then
+                    cnt = cnt + 1
+                    ws(cnt) = a: we(cnt) = b: nw(cnt) = t
+                End If
+            End If
+            i = j
+        End If
+        i = i + 1
+    Loop
+    If cnt = 0 Then Exit Function
+
+    ' 2) upisi od kraja prema pocetku, da se ranije pozicije ne pomjere
+    k = cnt
+    Do While k >= 1
+        first = k
+        Do While first > 1
+            If HasBreak(Mid$(body, we(first - 1) + 1, ws(first) - we(first - 1) - 1)) Then Exit Do
+            first = first - 1
+        Loop
+        WriteWords pr, p0, body, ws, we, nw, first, k
+        k = first - 1
+    Loop
+    mCount = mCount + cnt
+End Function
+
+' Upisuje rijeci a..b jednom izmjenom ako je formatiranje isto,
+' inace dijeli na pola dok ne dodje do dijelova istog formata.
+Private Sub WriteWords(ByVal pr As Range, ByVal p0 As Long, ByRef body As String, _
+                       ws() As Long, we() As Long, nw() As String, _
+                       ByVal a As Long, ByVal b As Long)
+    Dim r As Range, s As String, k As Long, m As Long
+
+    Set r = pr.Duplicate
+    r.SetRange p0 + ws(a) - 1, p0 + we(b)
+    If a < b Then
+        If Not SameFormat(r) Then
+            m = (a + b) \ 2
+            WriteWords pr, p0, body, ws, we, nw, m + 1, b
+            WriteWords pr, p0, body, ws, we, nw, a, m
+            Exit Sub
+        End If
+    End If
+
+    s = nw(a)
+    For k = a + 1 To b
+        s = s & Mid$(body, we(k - 1) + 1, ws(k) - we(k - 1) - 1) & nw(k)
+    Next k
+    If mSafe Then PutText r, s Else r.Text = s
+    If mToCyr Then r.LanguageID = LANG_SR_CYRL_BA Else r.LanguageID = LANG_SR_LATN_BA
+End Sub
+
+' Mijenja tekst opsega tako da komentari i obiljezivaci zakaceni tacno na tu
+' rijec ostanu: novi tekst se umetne UNUTAR starog, pa se stari obrise.
+' (Obicno r.Text = s bi obrisalo i komentar/obiljezivac.)
+Private Sub PutText(ByVal r As Range, ByVal s As String)
+    Dim q As Range, a As Long, b As Long, n As Long
+
+    ' Obicna zamjena: uz pracenje izmjena (stari tekst ionako ostaje) i u
+    ' samom tekstu komentara (tu se Word zaglavi na umetanju unutar rijeci)
+    If ActiveDocument.TrackRevisions Or r.StoryType = wdCommentsStory Then
+        r.Text = s
+        Exit Sub
+    End If
+
+    a = r.Start: b = r.End: n = Len(s)
+    Set q = r.Duplicate
+    If b - a >= 2 Then
+        q.SetRange a + 1, a + 1
+        q.InsertAfter s
+        q.SetRange a + 1 + n, b + n
+        q.Text = ""
+        q.SetRange a, a + 1
+        q.Text = ""
+    Else
+        ' jedno slovo: komentar samo na tom slovu se ne moze sacuvati,
+        ' pa tada slovo ostaje kakvo jeste
+        If OnlyCommented(r) Then Exit Sub
+        q.InsertBefore s
+        q.SetRange a + n, b + n
+        q.Text = ""
+    End If
+    r.SetRange a, a + n
+End Sub
+
+' Da li je neki komentar zakacen tacno na ovaj opseg
+' (u fusnotama i slicno Word ne podrzava komentare i javlja gresku = nema ih)
+Private Function OnlyCommented(ByVal r As Range) As Boolean
+    Dim sc As Range
+    On Error GoTo Nema
+    If r.Comments.Count > 0 Then
+        Set sc = r.Comments(1).Scope
+        OnlyCommented = (sc.Start = r.Start And sc.End = r.End)
+    End If
+Nema:
+End Function
+
+' Da li cijeli opseg ima isto formatiranje (Word za mijesano vraca 9999999)
+Private Function SameFormat(ByVal r As Range) As Boolean
+    Const MIX As Long = 9999999
+    On Error GoTo Razlicito
+    With r.Font
+        If Len(.Name) = 0 Then Exit Function
+        If .Size = MIX Or .Bold = MIX Or .Italic = MIX Then Exit Function
+        If .Underline = MIX Or .UnderlineColor = MIX Or .Color = MIX Then Exit Function
+        If .StrikeThrough = MIX Or .DoubleStrikeThrough = MIX Then Exit Function
+        If .Superscript = MIX Or .Subscript = MIX Then Exit Function
+        If .SmallCaps = MIX Or .AllCaps = MIX Or .Hidden = MIX Then Exit Function
+        If .Spacing = MIX Or .Position = MIX Or .Scaling = MIX Or .Kerning = MIX Then Exit Function
+        If .Shading.BackgroundPatternColor = MIX Then Exit Function
+    End With
+    If r.HighlightColorIndex = MIX Then Exit Function
+    If r.CharacterStyle Is Nothing Then Exit Function
+    SameFormat = True
+Razlicito:
+End Function
+
+' Znakovi izmedju rijeci koje nikad ne prepisujemo: kontrolni znakovi
+' (tab, novi red, fusnota...), "(" jer se tako cita i ubaceni simbol,
+' "/" jer se tako moze citati slika, te posebni Unicode znakovi.
+Private Function HasBreak(ByVal s As String) As Boolean
+    Dim i As Long, c As Long
+    For i = 1 To Len(s)
+        c = AscW(Mid$(s, i, 1)) And &HFFFF&
+        If c < 32 Or c = 40 Or c = 47 Or c >= &HD800& Then
+            HasBreak = True
+            Exit Function
+        End If
+    Next i
+End Function
+
+' Da li je znak slovo pisma iz kojeg pretvaramo
+Private Function IsOurLetter(ByVal c As Long) As Boolean
+    If mToCyr Then
+        If c <= 383 Then IsOurLetter = mIsLat(c)
+    Else
+        If c <= &H45F Then IsOurLetter = (Len(mRev(c)) > 0)
+    End If
+End Function
+
+' Rijec (znakovi i..j pasusa) koja ostaje latinicom - ista pravila kao ShouldConvert
+Private Function KeepLatin(ByRef body As String, ByVal i As Long, ByVal j As Long, _
+                           ByVal lowPara As Boolean) As Boolean
+    Dim w As String
+    KeepLatin = True
+    w = Mid$(body, i, j - i + 1)
+    If HasForeignLetters(w) Then Exit Function
+    If lowPara Then
+        If IsRoman(w) Then Exit Function
+    End If
+    Do While i > 1
+        If InStr(1, mSep, Mid$(body, i - 1, 1), vbBinaryCompare) > 0 Then Exit Do
+        i = i - 1
+    Loop
+    Do While j < Len(body)
+        If InStr(1, mSep, Mid$(body, j + 1, 1), vbBinaryCompare) > 0 Then Exit Do
+        j = j + 1
+    Loop
+    KeepLatin = LooksLikeAddress(LCase$(Mid$(body, i, j - i + 1)))
+End Function
+
+' SPORI NACIN: prolazi rijec po rijec (samo za pasuse sa posebnim sadrzajem)
 Private Sub ProcessRange(ByVal target As Range)
     Dim r As Range, txt As String, nw As String
+    Dim steps As Long, maxSteps As Long
 
     If target Is Nothing Then Exit Sub
     If target.Start >= target.End Then Exit Sub
@@ -169,7 +485,13 @@ Private Sub ProcessRange(ByVal target As Range)
         .Format = False
     End With
 
+    ' zastita od beskonacne petlje: rijeci ne moze biti vise nego znakova
+    maxSteps = target.End - target.Start + 1
     Do While r.Find.Execute
+        steps = steps + 1
+        If steps > maxSteps Then
+            Err.Raise vbObjectError + 514, , "Obrada ne napreduje (rijeci), znak " & r.Start & ", opseg " & target.Start & "-" & target.End & ", tekst '" & Left$(txt, 20) & "'"
+        End If
         ' Find nastavlja do kraja price - stani na kraju zadanog opsega
         If r.Start >= target.End Then Exit Do
         ' nadjeno je prvo slovo - prosiri do kraja rijeci
@@ -181,13 +503,19 @@ Private Sub ProcessRange(ByVal target As Range)
         If r.End > target.End Then r.End = target.End
 
         txt = r.Text
+        ' oznaka komentara zauzima mjesto, a ne vidi se u tekstu: skrati opseg
+        ' da je ne zahvati, inace bi se komentar obrisao zajedno sa rijeci
+        Do While r.End - r.Start > Len(txt) And r.End - r.Start > 1
+            r.End = r.End - 1
+            txt = r.Text
+        Loop
         If mToCyr Then
             If ShouldConvert(r, txt) Then nw = ToCyr(txt) Else nw = txt
         Else
             nw = ToLat(txt)
         End If
         If nw <> txt Then
-            r.Text = nw
+            PutText r, nw
             If mToCyr Then r.LanguageID = LANG_SR_CYRL_BA Else r.LanguageID = LANG_SR_LATN_BA
             mCount = mCount + 1
             If (mCount Mod 500) = 0 Then
@@ -397,6 +725,10 @@ Private Sub InitTables()
         ChrW(&H10C) & ChrW(&H10D) & ChrW(&H106) & ChrW(&H107) & _
         ChrW(&H110) & ChrW(&H111) & ChrW(&HD0) & ChrW(&HF0) & _
         ChrW(&H160) & ChrW(&H161) & ChrW(&H17D) & ChrW(&H17E)
+
+    For i = 1 To Len(mLetters)
+        mIsLat(AscW(Mid$(mLetters, i, 1))) = True
+    Next i
 
     mInit = True
 End Sub
